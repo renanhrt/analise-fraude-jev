@@ -82,7 +82,8 @@ def jev_simulado(monkeypatch, tmp_path):
 def _conferir(res, casc, bases):
     esperados = {"Jev (sem treino)"} | {f"{b}{s}" for b in bases for s in ["", " + Jev (média)", " + Jev (empilhado)"]}
     assert set(res.modelo) == esperados
-    assert res.pr_auc.between(0, 1).all() and res.roc_auc.between(0, 1).all()
+    # com pesos, um resultado perfeito pode sair 1.0000000000000002 por arredondamento
+    assert res.pr_auc.between(0, 1 + 1e-9).all() and res.roc_auc.between(0, 1 + 1e-9).all()
     um = casc[casc.fracao_alvo == 1.0]
     assert (um.fracao_ao_jev == 1.0).all()
     assert casc.fracao_ao_jev.le(casc.fracao_alvo + 1e-9).all()
