@@ -140,6 +140,20 @@ def registros_jev(df: pd.DataFrame) -> list[dict]:
     return estado.to_dict("records")
 
 
+def amostra_teste(y: np.ndarray, teste: np.ndarray, n_fraudes: int, n_legitimas: int,
+                  seed: int) -> tuple[np.ndarray, np.ndarray]:
+    """Amostra enriquecida do teste e os pesos que a levam de volta à proporção real de fraude."""
+    n_f, n_l = int(y[teste].sum()), int((y[teste] == 0).sum())
+    rng = np.random.default_rng(seed)
+    aval = np.sort(np.concatenate([
+        rng.choice(teste[y[teste] == 1], size=min(n_fraudes, n_f), replace=False),
+        rng.choice(teste[y[teste] == 0], size=min(n_legitimas, n_l), replace=False),
+    ]))
+    y_av = y[aval]
+    peso = np.where(y_av == 1, n_f / (y_av == 1).sum(), n_l / (y_av == 0).sum())
+    return aval, peso
+
+
 def sortear_treino(y: np.ndarray, k: int | None, legitimas: int, seed: int) -> np.ndarray:
     rng = np.random.default_rng(seed)
     fraudes, legit = np.flatnonzero(y == 1), np.flatnonzero(y == 0)
@@ -190,17 +204,12 @@ def main() -> None:
     y = df["isFraud"].to_numpy()
     corte = int(len(df) * 0.8)  # divisão temporal
     treino, teste = np.arange(corte), np.arange(corte, len(df))
-    n_fraude_teste, n_legit_teste = int(y[teste].sum()), int((y[teste] == 0).sum())
+    n_fraude_teste = int(y[teste].sum())
     print(f"{len(df)} transações | treino: {len(treino)} ({int(y[treino].sum())} fraudes) | "
           f"teste: {len(teste)} ({n_fraude_teste} fraudes, {n_fraude_teste / len(teste):.2%})")
 
-    rng = np.random.default_rng(args.seed)
-    aval = np.sort(np.concatenate([
-        rng.choice(teste[y[teste] == 1], size=min(args.fraudes_amostra, n_fraude_teste), replace=False),
-        rng.choice(teste[y[teste] == 0], size=min(args.legitimas_amostra, n_legit_teste), replace=False),
-    ]))
+    aval, peso = amostra_teste(y, teste, args.fraudes_amostra, args.legitimas_amostra, args.seed)
     y_av = y[aval]
-    peso = np.where(y_av == 1, n_fraude_teste / (y_av == 1).sum(), n_legit_teste / (y_av == 0).sum())
     print(f"Amostra avaliada: {len(aval)} ({int(y_av.sum())} fraudes); métricas reponderadas para a proporção real\n")
 
     orcamentos = [None if o == "todas" else int(o) for o in args.orcamentos.split(",")]

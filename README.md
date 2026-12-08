@@ -78,6 +78,12 @@ Experimento 3 (fraudes reais do IEEE-CIS): baixe os dados da competição
 .\.venv\Scripts\python src\experimento_ieee.py               # completo (~1.500 chamadas ao Jev)
 ```
 
+Experimento 4 (híbridos; precisa dos dados dos experimentos 2 e 3):
+
+```powershell
+.\.venv\Scripts\python src\experimento_hibrido.py            # ~8.400 chamadas ao Jev (avaliação vem do cache)
+```
+
 ### Testes
 
 ```powershell
@@ -99,6 +105,7 @@ src/
   gerar_dados_texto.py  dataset com mensagem do cliente e golpes de engenharia social
   experimento_texto.py  experimento 2: texto livre, poucos rótulos e golpes inéditos
   experimento_ieee.py   experimento 3: fraudes reais (IEEE-CIS), divisão temporal
+  experimento_hibrido.py  experimento 4: média x empilhamento x cascata
   metricas.py      PR-AUC, ROC-AUC, precisão, recall
 tests/             testes com a API simulada
 ```
@@ -265,24 +272,94 @@ PR-AUC na proporção real. Um palpite aleatório teria 0,034. ROC-AUC do Jev: 0
   agora, olhando o resultado do teste, seria ajustar o modelo ao teste, então deixei como está.
 - **Velocidade:** mediana de 199 ms, p95 de 275 ms, cerca de 900 tokens por transação.
 
-## O que os três experimentos mostram juntos
+## Experimento 4: o jeito certo de combinar XGBoost e Jev
+
+Nos experimentos 2 e 3, o híbrido era a **média** das notas, com peso fixo. Quando o Jev erra,
+como nos dados reais, a média só atrapalha. Aqui foram testadas duas alternativas:
+
+- **Empilhado:** as respostas do Jev (probabilidade de fraude, probabilidades de cada ação e
+  padrão) viram **colunas do XGBoost**, que aprende com os rótulos o quanto confiar nelas.
+- **Cascata:** o XGBoost dá nota a tudo, e só a fração mais suspeita do tráfego vai para o Jev
+  e passa a usar o modelo empilhado.
+
+Para a comparação ser justa, o XGBoost com e sem as colunas do Jev treina **nas mesmas
+transações e com os mesmos rótulos**. É um "pool" de treino anotado pelo Jev: 3.352 transações
+no cenário com texto e 5.000 no IEEE-CIS. A avaliação usa as mesmas amostras dos experimentos 2
+e 3, com as métricas reponderadas para a proporção real de fraude.
+
+**Com texto (dados do experimento 2), PR-AUC na proporção real:**
+
+| Fraudes rotuladas | XGB tabular+texto | Jev | Média | **XGB tabular + Jev (empilhado)** |
+|---|---|---|---|---|
+| 25 | 0,674 | 0,640 | 0,759 | **0,794** |
+| 100 | 0,850 | 0,640 | 0,827 | **0,904** |
+| 352 (todas) | 0,913 | 0,640 | 0,845 | **0,967** |
+
+Golpes de roteiro inédito (PR-AUC):
+
+| Fraudes rotuladas | XGB tabular+texto | **XGB tabular + Jev (empilhado)** |
+|---|---|---|
+| 25 | 0,172 | **0,839** |
+| 352 (todas) | 0,236 | **0,917** |
+
+**Fraudes reais (IEEE-CIS), PR-AUC na proporção real:**
+
+| Fraudes rotuladas | XGB completo | Média | Empilhado |
+|---|---|---|---|
+| 100 | **0,328** | 0,112 | 0,317 |
+| 1.000 | **0,457** | 0,143 | 0,423 |
+
+**Cascata no cenário com texto (PR-AUC conforme a fração do tráfego enviada ao Jev):**
+
+| Fraudes rotuladas | 0% (só XGB) | 2% | 5% | **10%** | 25% | 100% |
+|---|---|---|---|---|---|---|
+| 25 | 0,674 | 0,686 | 0,731 | **0,784** | 0,802 | 0,804 |
+| 352 (todas) | 0,913 | 0,913 | 0,939 | **0,957** | 0,960 | 0,960 |
+
+**Conclusões:**
+
+- **O empilhamento é o híbrido certo quando há texto.** Ele superou todos os outros modelos em
+  todos os orçamentos de rótulos, e a média ficou sempre abaixo dele. Com todos os rótulos, o
+  PR-AUC subiu de 0,913 para 0,967.
+- **A divisão de trabalho funciona.** O melhor modelo foi o XGBoost só com as colunas numéricas
+  mais as colunas do Jev: o TF-IDF deixou de ser necessário, porque o Jev lê o texto melhor.
+- **Golpes inéditos:** o XGBoost com TF-IDF decora palavras e fica em 0,24. Com as colunas do
+  Jev, chega a 0,92.
+- **Cascata: mandar só os 10% mais suspeitos ao Jev já captura quase todo o ganho.** Com todos os
+  rótulos, o PR-AUC fica em 0,957 contra 0,960, com 90% menos chamadas à API.
+- **Nos dados reais sem texto, o empilhamento quase não atrapalha, mas também não ajuda.** Ficou
+  entre 0,01 e 0,03 abaixo do XGBoost sozinho, enquanto a média derrubou o PR-AUC pela metade.
+  Ou seja, o XGBoost aprendeu a quase ignorar o Jev. Ainda assim, sem um sinal que o Jev entenda,
+  chamá-lo é só custo.
+- **Recomendação prática:** use o XGBoost como base. Se houver texto (mensagens, descrições,
+  conversas), envie ao Jev só a fração mais suspeita do tráfego, cerca de 10%, e use as respostas
+  dele como colunas do modelo. Sem texto, não vale a pena chamar o Jev.
+
+**Ressalvas:** o cenário com texto continua sintético. O pool de treino tem menos legítimas que
+nos experimentos 2 e 3, então os números absolutos não são comparáveis com as tabelas anteriores.
+Compare os modelos dentro de cada tabela. Com 1.000 fraudes no IEEE-CIS houve só uma repetição.
+
+## O que os experimentos mostram juntos
 
 | | Dados sintéticos com regras de manual | Texto e golpes inéditos | Fraude real de e-commerce |
 |---|---|---|---|
 | Jev sem treino | bom (ROC-AUC 0,88) | **melhor que o XGBoost** nos golpes | quase aleatório (0,58) |
+| XGBoost + Jev empilhado | — | **melhor de todos** (0,967) | um pouco abaixo do XGBoost (o Jev é quase ignorado) |
 
 O Jev funciona quando o sinal está em algo que ele **entende**: texto, intenção, contexto e regras
 que um especialista explicaria. Ele não substitui um modelo treinado quando o sinal está em
 estatísticas específicas do negócio, como colunas anônimas, códigos internos e padrões que só
-aparecem nos rótulos. Na prática, a combinação promissora é dividir o trabalho: o XGBoost cuida
-das colunas numéricas e o Jev lê texto, como mensagens, descrições e conversas. Misturar os dois
-no mesmo número não ajuda.
+aparecem nos rótulos. Na prática, o que funciona é dividir o trabalho: o XGBoost cuida das
+colunas numéricas e o Jev lê texto, como mensagens, descrições e conversas. As respostas do Jev
+entram como colunas do XGBoost (empilhamento), não numa média, e só para a fração mais suspeita
+do tráfego (cascata).
 
 ## Próximos passos
 
 - [x] Texto livre, poucos rótulos e golpes inéditos (experimento 2)
 - [x] Fraudes reais do IEEE-CIS (experimento 3)
-- [ ] Testar o Jev só na parte de texto de um sistema real, com o XGBoost cuidando das colunas numéricas
+- [x] Híbridos: média x empilhamento x cascata (experimento 4)
+- [ ] Testar o empilhamento com texto real (mensagens escritas por pessoas)
 - [ ] Usar mensagens reais (anonimizadas) ou escritas por pessoas, não por modelos de frase
 - [ ] Mandar a nota do XGBoost dentro do `state` do Jev, em vez de só fazer a média
 - [ ] Escolher o limiar pelo custo (perder uma fraude custa mais que um alarme falso)
