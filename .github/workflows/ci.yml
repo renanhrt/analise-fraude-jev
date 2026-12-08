@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - name: Lint
+        run: ruff check .
+      - name: Testes (Jev simulado, sem chamar a API)
+        run: pytest -q
+      - name: Pipeline do XGBoost
+        run: |
+          python src/gerar_dados.py --n 5000
+          python src/modelo_xgb.py
