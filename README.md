@@ -61,6 +61,14 @@ copy .env.example .env    # coloque sua chave em TYPESAFE_API_KEY
 As respostas do Jev ficam em `dados/cache_jev.jsonl`. Se você rodar de novo, o que já foi
 analisado não é enviado outra vez para a API.
 
+Experimento 2 (texto livre + poucos rótulos):
+
+```powershell
+.\.venv\Scripts\python src\gerar_dados_texto.py              # 20 mil transações com mensagem do cliente
+.\.venv\Scripts\python src\experimento_texto.py --sem-jev     # só o XGBoost, sem chamar a API
+.\.venv\Scripts\python src\experimento_texto.py               # completo (~580 chamadas ao Jev)
+```
+
 ### Testes
 
 ```powershell
@@ -69,7 +77,7 @@ analisado não é enviado outra vez para a API.
 ```
 
 Os testes simulam a API do Jev (`httpx2.MockTransport`) e nunca usam a chave real. A CI roda
-lint, testes e o pipeline do XGBoost a cada push.
+lint, testes e os dois experimentos sem o Jev a cada push.
 
 ## Estrutura
 
@@ -78,7 +86,9 @@ src/
   gerar_dados.py   dataset sintético com padrões de fraude
   modelo_xgb.py    features, treino e avaliação do XGBoost
   jev_fraude.py    perguntas ao Jev, chamadas assíncronas e cache
-  avaliar.py       comparação XGBoost x Jev x Híbrido
+  avaliar.py       experimento 1: comparação XGBoost x Jev x Híbrido
+  gerar_dados_texto.py  dataset com mensagem do cliente e golpes de engenharia social
+  experimento_texto.py  experimento 2: texto livre, poucos rótulos e golpes inéditos
   metricas.py      PR-AUC, ROC-AUC, precisão, recall
 tests/             testes com a API simulada
 ```
@@ -92,7 +102,7 @@ tests/             testes com a API simulada
 - O XGBoost aprende com os rótulos e o Jev não. A pergunta interessante é onde o Jev ajuda:
   no híbrido, ao identificar o padrão e ao sugerir a ação.
 
-## Resultados (dezembro de 2026, `jev-1.14.0`)
+## Experimento 1: só colunas numéricas e categóricas (dezembro de 2026, `jev-1.14.0`)
 
 Amostra com 500 transações do conjunto de teste (166 fraudes e 334 legítimas), rodada com
 `python src/avaliar.py --limiar-jev 0.25`.
@@ -128,9 +138,80 @@ Recall por padrão de fraude:
 Para o Jev mostrar vantagem de verdade, o próximo experimento precisa de dados em que ele
 tenha algo a ganhar: texto livre (mensagens do cliente, descrições) ou poucos rótulos para treinar.
 
+## Experimento 2: texto livre, poucos rótulos e golpes inéditos
+
+Cada transação traz `mensagem_cliente`, o que o cliente escreveu no chat do app nas 24h
+anteriores. Entra um quarto padrão de fraude, o **golpe de engenharia social**: o próprio cliente
+faz um Pix porque foi enganado (falso funcionário do banco, falso parente, prêmio, investimento
+milagroso...). Aparelho, local e horário são os de sempre, então o sinal está quase todo no texto.
+Também há mensagens legítimas com as mesmas palavras ("recebi uma ligação do banco, desliguei",
+"meu filho trocou de número, como atualizo?").
+
+- **Poucos rótulos:** o XGBoost é treinado com 10, 25, 50, 100 ou todas as 352 fraudes rotuladas
+  (sempre com todas as legítimas), com 3 sorteios por orçamento.
+- **Golpes inéditos:** 4 dos 10 roteiros de golpe nunca aparecem no treino, só na avaliação,
+  porque na vida real os golpistas mudam de roteiro o tempo todo.
+- **XGB tabular+texto** usa TF-IDF da mensagem. O **híbrido** faz a média dos rankings de
+  XGB tabular+texto e Jev.
+- A avaliação tem 576 transações do teste: 176 fraudes, das quais 78 são golpes e 30 usam
+  roteiros inéditos.
+
+PR-AUC (média dos 3 sorteios):
+
+| Fraudes rotuladas | XGB tabular | XGB tabular+texto | **Jev (sem treino)** | Híbrido |
+|---|---|---|---|---|
+| 10 | 0,774 | 0,854 | **0,872** | **0,913** |
+| 25 | 0,899 | 0,925 | 0,872 | **0,947** |
+| 50 | 0,932 | 0,950 | 0,872 | **0,957** |
+| 100 | 0,970 | **0,974** | 0,872 | 0,966 |
+| 352 (todas) | 0,985 | **0,987** | 0,872 | 0,967 |
+
+PR-AUC só nos golpes (golpes x legítimas):
+
+| Fraudes rotuladas | XGB tabular | XGB tabular+texto | **Jev** | Híbrido |
+|---|---|---|---|---|
+| 10 | 0,541 | 0,777 | **0,964** | 0,930 |
+| 100 | 0,891 | 0,912 | 0,964 | **0,981** |
+| 352 (todas) | 0,948 | 0,947 | 0,964 | **0,984** |
+
+PR-AUC só nos **golpes de roteiro inédito**:
+
+| Fraudes rotuladas | XGB tabular | XGB tabular+texto | **Jev** | Híbrido |
+|---|---|---|---|---|
+| 10 | 0,379 | 0,558 | **0,920** | 0,856 |
+| 100 | 0,789 | 0,541 | 0,920 | **0,947** |
+| 352 (todas) | 0,909 | 0,703 | 0,920 | **0,952** |
+
+**Conclusões:**
+
+- **Nos golpes, o Jev sem treino ganha de qualquer XGBoost.** Ele identificou o padrão certo
+  em 78 de 78 golpes, não aprovou nenhum e mandou bloquear 72.
+- **Golpes inéditos são o ponto forte do Jev.** O XGBoost com TF-IDF decora as palavras dos
+  roteiros que viu e piora nos novos: PR-AUC 0,70 com todos os rótulos, abaixo até do XGBoost
+  sem texto. O Jev entende a situação, e não as palavras, e fica em 0,92.
+- **As mensagens que imitam golpe não enganaram o Jev.** As 53 legítimas com "ligação do banco",
+  "filho", "sorteio" etc. tiveram probabilidade média de 0,17, igual à das legítimas sem
+  mensagem (0,16), e só 2 foram bloqueadas.
+- **Com poucos rótulos (até ~50 fraudes), o híbrido é o melhor no geral.** A partir de ~100
+  fraudes rotuladas, o XGBoost sozinho passa à frente no PR-AUC geral, mas o híbrido continua
+  melhor nos golpes.
+- **No geral, o Jev acertou o padrão em 89% das fraudes.** Ele continua fraco em teste de cartão
+  sutil e em parte dos cartões clonados.
+- **Custo de atrito:** o Jev mandou 143 das 400 legítimas para 2FA e bloqueou 15, quase sempre
+  por valor muito acima da média ou aparelho novo. Num sistema real, o limiar de 2FA precisaria
+  de ajuste.
+- **Velocidade:** mediana de 201 ms, p95 de 261 ms, cerca de 1.000 tokens por transação.
+
+**Ressalvas:** os dados e as mensagens são sintéticos, feitos a partir de modelos de frase. As
+instruções enviadas ao Jev descrevem o que é um golpe de engenharia social, ou seja, levam
+conhecimento de especialista que o XGBoost só tira dos rótulos. Isso é justo, porque escrever
+essas instruções é o "treino" do Jev, mas precisa ficar claro ao comparar.
+
 ## Próximos passos
 
+- [x] Texto livre, poucos rótulos e golpes inéditos (experimento 2)
 - [ ] Trocar os dados sintéticos por um dataset público (IEEE-CIS ou PaySim)
+- [ ] Usar mensagens reais (anonimizadas) ou escritas por pessoas, não por modelos de frase
 - [ ] Mandar a nota do XGBoost dentro do `state` do Jev, em vez de só fazer a média
 - [ ] Escolher o limiar pelo custo (perder uma fraude custa mais que um alarme falso)
 - [ ] Explicar as decisões com SHAP

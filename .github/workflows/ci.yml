@@ -19,7 +19,11 @@ jobs:
         run: ruff check .
       - name: Testes (Jev simulado, sem chamar a API)
         run: pytest -q
-      - name: Pipeline do XGBoost
+      - name: Experimento 1 (XGBoost)
         run: |
           python src/gerar_dados.py --n 5000
           python src/modelo_xgb.py
+      - name: Experimento 2 (XGBoost, sem chamar o Jev)
+        run: |
+          python src/gerar_dados_texto.py --n 6000
+          python src/experimento_texto.py --sem-jev --orcamentos 10,todas --repeticoes 1 --legitimas 150

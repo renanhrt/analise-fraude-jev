@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import time
 from pathlib import Path
 from typing import Any
@@ -19,7 +20,7 @@ from typing import Any
 from typesafe_sdk import AsyncTypeSafeClient, Choice, Noul, TypeSafeAPIConnectionError, TypeSafeAPIError
 
 # Colunas que NÃO vão para o Jev: rótulos e identificadores.
-OCULTAS = {"fraude", "padrao_fraude", "transacao_id", "cliente_id", "prob_xgb"}
+OCULTAS = {"fraude", "padrao_fraude", "historia_golpe", "transacao_id", "cliente_id", "prob_xgb"}
 
 PERGUNTAS = {
     "fraude": Noul(
@@ -56,19 +57,54 @@ PERGUNTAS = {
 }
 
 
+# Experimento 2: transações com mensagem do cliente e golpes de engenharia social.
+PERGUNTAS_TEXTO = {
+    "fraude": Noul(
+        instructions=(
+            "Você é um analista de prevenção a fraudes de um banco. Avalie se esta transação é fraude, "
+            "comparando-a com o comportamento normal do cliente (media_cliente_30d, estado_cliente) e lendo a "
+            "mensagem_cliente, que é o que o cliente escreveu no chat do app nas 24h anteriores (vazia se não "
+            "escreveu). Conta como fraude tanto um fraudador usando o cartão ou a conta quanto um golpe em que o "
+            "próprio cliente foi enganado e está fazendo a transferência para um golpista. Nesses golpes o "
+            "dispositivo, o local e o horário parecem normais, e a mensagem costuma revelar pressão, urgência, "
+            "sigilo ou alguém se passando por banco, parente ou empresa. Mensagens comuns ou em que o cliente "
+            "percebeu e evitou um golpe não indicam fraude."
+        ),
+        criteria={
+            "true": "Fraude: feita por um fraudador, ou o cliente está sendo vítima de um golpe.",
+            "false": "Transação legítima, feita pelo próprio cliente por vontade própria.",
+        },
+    ),
+    "padrao": Choice(
+        instructions="Qual padrão de fraude esta transação mais se parece?",
+        criteria={
+            **PERGUNTAS["padrao"].criteria,
+            "golpe_engenharia_social": "O próprio cliente transfere dinheiro porque foi enganado por um golpista.",
+        },
+    ),
+    "acao": PERGUNTAS["acao"],
+}
+
+
 def montar_estado(transacao: dict[str, Any]) -> dict[str, Any]:
-    estado = {k: v for k, v in transacao.items() if k not in OCULTAS}
+    estado = {}
+    for k, v in transacao.items():
+        if k in OCULTAS:
+            continue
+        if isinstance(v, float) and math.isnan(v):
+            v = "" if k == "mensagem_cliente" else None  # célula vazia do CSV vira NaN no pandas
+        estado[k] = v
     estado["dispositivo_novo"] = bool(estado["dispositivo_novo"])
     return estado
 
 
 async def _analisar_uma(
-    client: AsyncTypeSafeClient, sem: asyncio.Semaphore, transacao: dict[str, Any]
+    client: AsyncTypeSafeClient, sem: asyncio.Semaphore, transacao: dict[str, Any], perguntas: dict[str, Any]
 ) -> dict[str, Any]:
     async with sem:
         inicio = time.perf_counter()
         try:
-            r = await client.system_one(state=montar_estado(transacao), questions=PERGUNTAS)
+            r = await client.system_one(state=montar_estado(transacao), questions=perguntas)
         except (TypeSafeAPIError, TypeSafeAPIConnectionError) as erro:
             return {"transacao_id": transacao["transacao_id"], "erro": f"{type(erro).__name__}: {erro}"}
         ms = (time.perf_counter() - inicio) * 1000
@@ -90,11 +126,15 @@ async def analisar(
     cache: Path,
     concorrencia: int = 8,
     cliente: AsyncTypeSafeClient | None = None,
+    perguntas: dict[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Analisa as transações, reaproveitando o que já está no cache (arquivo JSONL).
 
     `cliente` permite injetar um cliente já configurado (usado nos testes com API simulada).
+    `perguntas` troca o conjunto de perguntas (padrão: PERGUNTAS, do experimento 1).
+    Use um arquivo de cache diferente para cada conjunto de perguntas.
     """
+    perguntas = perguntas or PERGUNTAS
     feitos: dict[str, dict[str, Any]] = {}
     if cache.exists():
         for linha in cache.read_text(encoding="utf-8").splitlines():
@@ -108,7 +148,7 @@ async def analisar(
         sem = asyncio.Semaphore(concorrencia)
         cache.parent.mkdir(parents=True, exist_ok=True)
         async with cliente or AsyncTypeSafeClient() as client:
-            tarefas = [_analisar_uma(client, sem, t) for t in pendentes]
+            tarefas = [_analisar_uma(client, sem, t, perguntas) for t in pendentes]
             with cache.open("a", encoding="utf-8") as f:
                 for i, futuro in enumerate(asyncio.as_completed(tarefas), 1):
                     item = await futuro

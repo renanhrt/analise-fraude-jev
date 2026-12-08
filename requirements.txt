@@ -2,5 +2,6 @@ typesafe-sdk==0.7.6
 pandas
 numpy
 scikit-learn
+scipy
 xgboost
 python-dotenv
