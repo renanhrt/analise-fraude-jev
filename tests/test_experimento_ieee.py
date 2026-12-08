@@ -107,7 +107,7 @@ def test_main_sem_jev(pasta, tmp_path, monkeypatch, capsys):
     exp.main()
     res = pd.read_csv(tmp_path / "dados" / "experimento_ieee.csv")
     assert set(res.modelo) == {"XGB completo", "XGB legível"}
-    assert res.pr_auc.between(0, 1).all()
+    assert res.pr_auc.between(0, 1 + 1e-9).all()  # tolera arredondamento das métricas com peso
     assert "proporção real" in capsys.readouterr().out
 
 
