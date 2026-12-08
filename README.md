@@ -69,6 +69,15 @@ Experimento 2 (texto livre + poucos rótulos):
 .\.venv\Scripts\python src\experimento_texto.py               # completo (~580 chamadas ao Jev)
 ```
 
+Experimento 3 (fraudes reais do IEEE-CIS): baixe os dados da competição
+[IEEE-CIS Fraud Detection](https://www.kaggle.com/competitions/ieee-fraud-detection/data) no Kaggle
+(é preciso aceitar as regras) e extraia `train_transaction.csv` e `train_identity.csv` em `dados/ieee/`.
+
+```powershell
+.\.venv\Scripts\python src\experimento_ieee.py --sem-jev     # só o XGBoost
+.\.venv\Scripts\python src\experimento_ieee.py               # completo (~1.500 chamadas ao Jev)
+```
+
 ### Testes
 
 ```powershell
@@ -89,6 +98,7 @@ src/
   avaliar.py       experimento 1: comparação XGBoost x Jev x Híbrido
   gerar_dados_texto.py  dataset com mensagem do cliente e golpes de engenharia social
   experimento_texto.py  experimento 2: texto livre, poucos rótulos e golpes inéditos
+  experimento_ieee.py   experimento 3: fraudes reais (IEEE-CIS), divisão temporal
   metricas.py      PR-AUC, ROC-AUC, precisão, recall
 tests/             testes com a API simulada
 ```
@@ -210,7 +220,7 @@ essas instruções é o "treino" do Jev, mas precisa ficar claro ao comparar.
 ## Próximos passos
 
 - [x] Texto livre, poucos rótulos e golpes inéditos (experimento 2)
-- [ ] Trocar os dados sintéticos por um dataset público (IEEE-CIS ou PaySim)
+- [ ] Rodar o experimento 3 com fraudes reais (IEEE-CIS) e registrar os resultados
 - [ ] Usar mensagens reais (anonimizadas) ou escritas por pessoas, não por modelos de frase
 - [ ] Mandar a nota do XGBoost dentro do `state` do Jev, em vez de só fazer a média
 - [ ] Escolher o limiar pelo custo (perder uma fraude custa mais que um alarme falso)

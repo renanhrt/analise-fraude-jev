@@ -13,13 +13,15 @@ from sklearn.metrics import (
 )
 
 
-def recall_com_precisao(y: np.ndarray, prob: np.ndarray, minimo: float = 0.9) -> float:
+def recall_com_precisao(y: np.ndarray, prob: np.ndarray, minimo: float = 0.9,
+                        peso: np.ndarray | None = None) -> float:
     """Maior recall possível mantendo a precisão >= `minimo`, em qualquer limiar.
 
     Não depende de um limiar fixo, então compara de forma justa modelos com
     probabilidades em escalas diferentes (o Jev é bem mais conservador que o XGBoost).
+    `peso` permite corrigir uma amostra enriquecida de fraudes para a proporção real.
     """
-    precisao, recall, _ = precision_recall_curve(y, prob)
+    precisao, recall, _ = precision_recall_curve(y, prob, sample_weight=peso)
     ok = precisao >= minimo
     return float(recall[ok].max()) if ok.any() else 0.0
 

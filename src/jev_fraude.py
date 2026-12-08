@@ -94,7 +94,8 @@ def montar_estado(transacao: dict[str, Any]) -> dict[str, Any]:
         if isinstance(v, float) and math.isnan(v):
             v = "" if k == "mensagem_cliente" else None  # célula vazia do CSV vira NaN no pandas
         estado[k] = v
-    estado["dispositivo_novo"] = bool(estado["dispositivo_novo"])
+    if "dispositivo_novo" in estado:
+        estado["dispositivo_novo"] = bool(estado["dispositivo_novo"])
     return estado
 
 
@@ -108,17 +109,21 @@ async def _analisar_uma(
         except (TypeSafeAPIError, TypeSafeAPIConnectionError) as erro:
             return {"transacao_id": transacao["transacao_id"], "erro": f"{type(erro).__name__}: {erro}"}
         ms = (time.perf_counter() - inicio) * 1000
-        return {
+        item = {
             "transacao_id": transacao["transacao_id"],
             "prob_jev": r.nouls["fraude"].noul,
-            "padrao_jev": r.choices["padrao"].choice,
-            "padrao_confianca": r.choices["padrao"].confidence,
-            "acao_jev": r.choices["acao"].choice,
-            "acao_probs": r.choices["acao"].probabilities,
             "latencia_ms": round(ms, 1),
             "modelo": r.model,
             "tokens_entrada": r.usage.input_tokens,
         }
+        # `padrao` e `acao` são opcionais: nem todo experimento faz essas perguntas.
+        if "padrao" in r.choices:
+            item["padrao_jev"] = r.choices["padrao"].choice
+            item["padrao_confianca"] = r.choices["padrao"].confidence
+        if "acao" in r.choices:
+            item["acao_jev"] = r.choices["acao"].choice
+            item["acao_probs"] = r.choices["acao"].probabilities
+        return item
 
 
 async def analisar(
