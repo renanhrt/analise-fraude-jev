@@ -92,6 +92,42 @@ tests/             testes com a API simulada
 - O XGBoost aprende com os rótulos e o Jev não. A pergunta interessante é onde o Jev ajuda:
   no híbrido, ao identificar o padrão e ao sugerir a ação.
 
+## Resultados (dezembro de 2026, `jev-1.14.0`)
+
+Amostra com 500 transações do conjunto de teste (166 fraudes e 334 legítimas), rodada com
+`python src/avaliar.py --limiar-jev 0.25`.
+
+| Modelo | PR-AUC | ROC-AUC | Recall com precisão ≥ 90% | Fraudes pegas | Alarmes falsos |
+|---|---|---|---|---|---|
+| XGBoost (limiar 0,5) | **0,991** | **0,996** | **0,994** | 142 | 3 |
+| Jev sem treino (limiar 0,25) | 0,842 | 0,878 | 0,651 | 118 | 26 |
+| Híbrido (limiar 0,375) | 0,982 | 0,991 | 0,946 | 143 | 3 |
+
+Recall por padrão de fraude:
+
+| Padrão | XGBoost | Jev |
+|---|---|---|
+| Cartão clonado | 98% | 76% |
+| Conta tomada | 77% | **85%** |
+| Teste de cartão | 89% | 43% |
+
+**Conclusões:**
+
+- **Nestes dados, o XGBoost vence com folga.** Ele foi treinado com cerca de 21 mil exemplos
+  rotulados, gerados a partir das mesmas colunas que ele recebe. A média com o Jev não melhora
+  o resultado, e só baixar o limiar do XGBoost para 0,2 já pega 92% das fraudes com 4 alarmes falsos.
+- **Sem nenhum exemplo rotulado, o Jev chegou a ROC-AUC 0,88.** Isso é útil quando ainda não
+  existe histórico de fraudes, o chamado *cold start*.
+- **Conta tomada é onde o Jev se sai melhor** (85% contra 77%). Das 24 fraudes que o XGBoost
+  perdeu, o Jev sugeriu 2FA ou bloqueio em 19.
+- **As perguntas de padrão e ação funcionam:** o padrão certo em 75% das fraudes, e
+  `bloquear` acertou em 77 de 81 casos (95% de precisão).
+- **Velocidade e custo:** latência mediana de 198 ms, p95 de 257 ms, cerca de 900 tokens por transação.
+- **Ponto fraco:** o teste de cartão "sutil" (poucas tentativas, valor normal) passa despercebido pelo Jev.
+
+Para o Jev mostrar vantagem de verdade, o próximo experimento precisa de dados em que ele
+tenha algo a ganhar: texto livre (mensagens do cliente, descrições) ou poucos rótulos para treinar.
+
 ## Próximos passos
 
 - [ ] Trocar os dados sintéticos por um dataset público (IEEE-CIS ou PaySim)

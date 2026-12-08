@@ -29,6 +29,8 @@ def main() -> None:
     ap.add_argument("--cache", type=Path, default=Path("dados/cache_jev.jsonl"))
     ap.add_argument("--concorrencia", type=int, default=8)
     ap.add_argument("--peso-jev", type=float, default=0.5, help="peso do Jev no híbrido (0 a 1)")
+    ap.add_argument("--limiar-jev", type=float, default=0.5,
+                    help="limiar de decisão do Jev; as probabilidades dele são conservadoras, teste ~0.25")
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
 
@@ -53,12 +55,16 @@ def main() -> None:
     y = df.fraude.to_numpy()
     df["prob_hibrido"] = (1 - args.peso_jev) * df.prob_xgb + args.peso_jev * df.prob_jev
 
+    # O limiar do híbrido acompanha a mistura: média ponderada dos limiares dos dois modelos.
+    limiar_hibrido = (1 - args.peso_jev) * 0.5 + args.peso_jev * args.limiar_jev
+    modelos = [("XGBoost", "prob_xgb", 0.5), ("Jev (sem treino)", "prob_jev", args.limiar_jev),
+               ("Híbrido", "prob_hibrido", limiar_hibrido)]
     linhas = {}
-    for nome, coluna in [("XGBoost", "prob_xgb"), ("Jev (sem treino)", "prob_jev"), ("Híbrido", "prob_hibrido")]:
-        linhas[nome] = imprimir_metricas(nome, y, df[coluna].to_numpy())
+    for nome, coluna, limiar in modelos:
+        linhas[nome] = imprimir_metricas(nome, y, df[coluna].to_numpy(), limiar)
 
     print("=== Resumo ===")
-    resumo = pd.DataFrame(linhas).T[["pr_auc", "roc_auc", "precisao", "recall", "vp", "fn", "fp"]]
+    resumo = pd.DataFrame(linhas).T[["pr_auc", "roc_auc", "recall_p90", "precisao", "recall", "vp", "fn", "fp"]]
     print(resumo.round(3).to_string(), "\n")
 
     fr = df[df.fraude == 1]
