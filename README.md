@@ -217,10 +217,72 @@ instruções enviadas ao Jev descrevem o que é um golpe de engenharia social, o
 conhecimento de especialista que o XGBoost só tira dos rótulos. Isso é justo, porque escrever
 essas instruções é o "treino" do Jev, mas precisa ficar claro ao comparar.
 
+## Experimento 3: fraudes reais (IEEE-CIS)
+
+590.540 compras online reais da Vesta ([IEEE-CIS Fraud Detection](https://www.kaggle.com/competitions/ieee-fraud-detection),
+3,4% de fraude no período de teste).
+
+- **Divisão temporal:** treino com os primeiros 80% do tempo e teste com os 20% finais.
+- **Amostra:** o Jev recebeu 1.500 transações do teste (400 fraudes e 1.100 legítimas). Todas as
+  métricas foram **reponderadas para a proporção real de fraude**.
+- **O que cada modelo vê:**
+  - *XGB completo* usa todas as colunas, menos V1-V339.
+  - *XGB legível* e o *Jev* veem só as 19 colunas com significado conhecido: valor, horário,
+    bandeira, tipo de cartão, domínio do e-mail, dispositivo e histórico do cartão.
+- **Instruções do Jev:** só explicam os campos, sem descrever padrões de fraude.
+
+| Fraudes rotuladas | XGB completo | XGB legível | **Jev (sem treino)** | Híbrido (completo + Jev) |
+|---|---|---|---|---|
+| 100 | 0,247 | 0,081 | 0,049 | 0,083 |
+| 1.000 | 0,431 | 0,171 | 0,049 | 0,123 |
+| 16.599 (todas) | **0,545** | 0,258 | 0,049 | 0,156 |
+
+PR-AUC na proporção real. Um palpite aleatório teria 0,034. ROC-AUC do Jev: 0,583.
+
+**Conclusões:**
+
+- **Em fraude real de e-commerce, o Jev sem treino ficou só um pouco melhor que o acaso.** Um
+  XGBoost treinado com apenas 100 fraudes rotuladas, usando as mesmas colunas, já foi melhor.
+  Misturar o Jev no híbrido piorou todos os XGBoost.
+- **Na proporção real, bloquear pelo Jev seria inviável.** As transações que ele mandou bloquear
+  teriam cerca de 20 clientes legítimos para cada fraude.
+- **O motivo é que o Jev usa a intuição de manual, e nestes dados ela aponta para o lado errado.**
+  Correlações de Spearman na amostra:
+
+  | Campo | Peso para o Jev | Relação real com fraude |
+  |---|---|---|
+  | distância entre endereços | +0,48 | −0,01 |
+  | verificações que não conferem | +0,45 | **−0,26** |
+  | valor da compra | +0,29 | +0,03 |
+  | dias desde o início do cartão | −0,40 | −0,21 |
+
+- **O sinal mais forte é anônimo.** O código de produto "C" teve 60% de fraude na amostra, contra
+  17% no "W", mas o Jev não tem como saber o que esses códigos significam. Cartão de crédito
+  também é bem mais arriscado que débito, e o Jev quase não diferenciou os dois.
+- **Parte do erro foi minha.** O significado das colunas M1-M9 não é divulgado. Eu as descrevi
+  como "verificações que conferem / não conferem", mas na prática o campo estar preenchido indica
+  *menos* fraude, seja qual for o valor. Isso confundiu o Jev nesse campo. Corrigir essa descrição
+  agora, olhando o resultado do teste, seria ajustar o modelo ao teste, então deixei como está.
+- **Velocidade:** mediana de 199 ms, p95 de 275 ms, cerca de 900 tokens por transação.
+
+## O que os três experimentos mostram juntos
+
+| | Dados sintéticos com regras de manual | Texto e golpes inéditos | Fraude real de e-commerce |
+|---|---|---|---|
+| Jev sem treino | bom (ROC-AUC 0,88) | **melhor que o XGBoost** nos golpes | quase aleatório (0,58) |
+
+O Jev funciona quando o sinal está em algo que ele **entende**: texto, intenção, contexto e regras
+que um especialista explicaria. Ele não substitui um modelo treinado quando o sinal está em
+estatísticas específicas do negócio, como colunas anônimas, códigos internos e padrões que só
+aparecem nos rótulos. Na prática, a combinação promissora é dividir o trabalho: o XGBoost cuida
+das colunas numéricas e o Jev lê texto, como mensagens, descrições e conversas. Misturar os dois
+no mesmo número não ajuda.
+
 ## Próximos passos
 
 - [x] Texto livre, poucos rótulos e golpes inéditos (experimento 2)
-- [ ] Rodar o experimento 3 com fraudes reais (IEEE-CIS) e registrar os resultados
+- [x] Fraudes reais do IEEE-CIS (experimento 3)
+- [ ] Testar o Jev só na parte de texto de um sistema real, com o XGBoost cuidando das colunas numéricas
 - [ ] Usar mensagens reais (anonimizadas) ou escritas por pessoas, não por modelos de frase
 - [ ] Mandar a nota do XGBoost dentro do `state` do Jev, em vez de só fazer a média
 - [ ] Escolher o limiar pelo custo (perder uma fraude custa mais que um alarme falso)
