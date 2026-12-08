@@ -5,7 +5,11 @@ Parte do mesmo gerador do experimento 1 e acrescenta:
     transação (vazio quando não escreveu nada)
   - padrão `golpe_engenharia_social`: o próprio cliente faz um Pix porque foi enganado
     (falso funcionário do banco, falso parente, prêmio, investimento milagroso...).
-    Dispositivo, local e horário são os de sempre: o sinal está quase todo no texto.
+    Dispositivo, local e horário são os de sempre.
+
+Só uma parte das vítimas (`--golpes-com-mensagem`, padrão 30%) conta a história do golpe no
+chat antes do Pix: na vida real a maioria não avisa o banco. As outras às vezes mandam uma
+mensagem comum, como qualquer cliente.
 
 Há também mensagens legítimas com as mesmas palavras ("ligação do banco", "filho",
 "investimento", "sorteio"), para que procurar palavras-chave não resolva sozinho.
@@ -77,7 +81,8 @@ def _mensagem_golpe(rng: np.random.Generator, historia: int) -> str:
     return texto.strip()
 
 
-def gerar_com_texto(n: int, taxa_fraude: float, taxa_golpe: float, seed: int) -> pd.DataFrame:
+def gerar_com_texto(n: int, taxa_fraude: float, taxa_golpe: float, seed: int,
+                    golpes_com_mensagem: float = 0.3) -> pd.DataFrame:
     rng = np.random.default_rng(seed + 1000)
     df = gerar(n, taxa_fraude, seed)
     df["transacao_id"] = "X" + df["transacao_id"].str[1:]  # ids próprios: não mistura com o cache do exp. 1
@@ -108,15 +113,17 @@ def gerar_com_texto(n: int, taxa_fraude: float, taxa_golpe: float, seed: int) ->
                                * np.where(sutil, rng.uniform(1.5, 3, len(golpes)), rng.uniform(3, 12, len(golpes)))
                                ).round(2)
 
-    # Mensagens: 85% dos golpes têm mensagem; o resto (e todo mundo) às vezes escreve algo comum.
-    msg = np.where(rng.random(n) < 0.35, rng.choice(LEGITIMAS, n), "")
+    # Mensagens: 35% de todos os clientes escrevem algo comum; parte das vítimas conta o golpe.
+    # dtype=object é essencial: um array de texto do numpy tem tamanho fixo e cortaria em silêncio
+    # as mensagens de golpe mais longas que a maior mensagem legítima.
+    msg = np.where(rng.random(n) < 0.35, rng.choice(LEGITIMAS, n), "").astype(object)
     # `historia_golpe` diz qual roteiro o golpista usou (-1 = não é golpe). Serve para o experimento
     # esconder alguns roteiros do treino; nunca é enviada a nenhum modelo.
     historia = np.full(n, -1)
     for i in golpes:
         pos = df.index.get_loc(i)
         historia[pos] = rng.integers(0, len(GOLPE_HISTORIAS))
-        if rng.random() < 0.85:
+        if rng.random() < golpes_com_mensagem:
             msg[pos] = _mensagem_golpe(rng, historia[pos])
     df["mensagem_cliente"] = msg
     df["historia_golpe"] = historia
@@ -129,11 +136,13 @@ def main() -> None:
     ap.add_argument("--n", type=int, default=20_000)
     ap.add_argument("--taxa-fraude", type=float, default=0.018, help="fraudes dos 3 padrões do experimento 1")
     ap.add_argument("--taxa-golpe", type=float, default=0.012, help="golpes de engenharia social")
+    ap.add_argument("--golpes-com-mensagem", type=float, default=0.3,
+                    help="fração das vítimas de golpe que contam a história no chat")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--saida", type=Path, default=Path("dados/transacoes_texto.csv"))
     args = ap.parse_args()
 
-    df = gerar_com_texto(args.n, args.taxa_fraude, args.taxa_golpe, args.seed)
+    df = gerar_com_texto(args.n, args.taxa_fraude, args.taxa_golpe, args.seed, args.golpes_com_mensagem)
     args.saida.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(args.saida, index=False)
     print(f"{len(df)} transações salvas em {args.saida} | fraudes: {df.fraude.sum()} ({df.fraude.mean():.2%})")

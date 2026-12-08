@@ -157,67 +157,79 @@ tenha algo a ganhar: texto livre (mensagens do cliente, descrições) ou poucos 
 
 ## Experimento 2: texto livre, poucos rótulos e golpes inéditos
 
+> **Correção (dezembro de 2026):** a primeira versão deste experimento tinha um bug: as mensagens
+> de golpe eram cortadas em 89 caracteres. Um array de texto do numpy tem tamanho fixo, e a
+> maior mensagem legítima tinha 89 caracteres. Por isso as partes de urgência e sigilo nunca
+> chegaram aos modelos. Além disso, 85% das vítimas contavam a história do golpe no chat, o que é
+> otimista demais. Os números abaixo já vêm da versão corrigida: mensagens completas e só **30%**
+> das vítimas contando a história. Há um teste de regressão para o corte.
+
 Cada transação traz `mensagem_cliente`, o que o cliente escreveu no chat do app nas 24h
 anteriores. Entra um quarto padrão de fraude, o **golpe de engenharia social**: o próprio cliente
 faz um Pix porque foi enganado (falso funcionário do banco, falso parente, prêmio, investimento
-milagroso...). Aparelho, local e horário são os de sempre, então o sinal está quase todo no texto.
-Também há mensagens legítimas com as mesmas palavras ("recebi uma ligação do banco, desliguei",
-"meu filho trocou de número, como atualizo?").
+milagroso...). Aparelho, local e horário são os de sempre. Só 30% das vítimas contam a história
+no chat; as outras às vezes mandam uma mensagem comum, como qualquer cliente (35% dos clientes
+escrevem algo). Também há mensagens legítimas com as mesmas palavras ("recebi uma ligação do
+banco, desliguei", "meu filho trocou de número, como atualizo?").
 
-- **Poucos rótulos:** o XGBoost é treinado com 10, 25, 50, 100 ou todas as 352 fraudes rotuladas
+- **Poucos rótulos:** o XGBoost é treinado com 10, 25, 50, 100 ou todas as 345 fraudes rotuladas
   (sempre com todas as legítimas), com 3 sorteios por orçamento.
 - **Golpes inéditos:** 4 dos 10 roteiros de golpe nunca aparecem no treino, só na avaliação,
   porque na vida real os golpistas mudam de roteiro o tempo todo.
 - **XGB tabular+texto** usa TF-IDF da mensagem. O **híbrido** faz a média dos rankings de
   XGB tabular+texto e Jev.
 - A avaliação tem 576 transações do teste: 176 fraudes, das quais 78 são golpes e 30 usam
-  roteiros inéditos.
+  roteiros inéditos. Nesta tabela as métricas não são reponderadas; no experimento 4, são.
 
 PR-AUC (média dos 3 sorteios):
 
-| Fraudes rotuladas | XGB tabular | XGB tabular+texto | **Jev (sem treino)** | Híbrido |
+| Fraudes rotuladas | XGB tabular | XGB tabular+texto | Jev (sem treino) | Híbrido |
 |---|---|---|---|---|
-| 10 | 0,774 | 0,854 | **0,872** | **0,913** |
-| 25 | 0,899 | 0,925 | 0,872 | **0,947** |
-| 50 | 0,932 | 0,950 | 0,872 | **0,957** |
-| 100 | 0,970 | **0,974** | 0,872 | 0,966 |
-| 352 (todas) | 0,985 | **0,987** | 0,872 | 0,967 |
+| 10 | 0,821 | 0,827 | 0,797 | **0,877** |
+| 25 | **0,928** | 0,926 | 0,797 | 0,927 |
+| 100 | **0,959** | 0,958 | 0,797 | 0,933 |
+| 345 (todas) | 0,985 | **0,986** | 0,797 | 0,945 |
 
 PR-AUC só nos golpes (golpes x legítimas):
 
-| Fraudes rotuladas | XGB tabular | XGB tabular+texto | **Jev** | Híbrido |
+| Fraudes rotuladas | XGB tabular | XGB tabular+texto | Jev | Híbrido |
 |---|---|---|---|---|
-| 10 | 0,541 | 0,777 | **0,964** | 0,930 |
-| 100 | 0,891 | 0,912 | 0,964 | **0,981** |
-| 352 (todas) | 0,948 | 0,947 | 0,964 | **0,984** |
+| 10 | 0,571 | 0,592 | 0,725 | **0,783** |
+| 100 | 0,840 | 0,852 | 0,725 | **0,872** |
+| 345 (todas) | 0,941 | **0,951** | 0,725 | 0,897 |
 
 PR-AUC só nos **golpes de roteiro inédito**:
 
-| Fraudes rotuladas | XGB tabular | XGB tabular+texto | **Jev** | Híbrido |
+| Fraudes rotuladas | XGB tabular | XGB tabular+texto | Jev | Híbrido |
 |---|---|---|---|---|
-| 10 | 0,379 | 0,558 | **0,920** | 0,856 |
-| 100 | 0,789 | 0,541 | 0,920 | **0,947** |
-| 352 (todas) | 0,909 | 0,703 | 0,920 | **0,952** |
+| 10 | 0,389 | 0,413 | 0,531 | **0,620** |
+| 100 | 0,692 | 0,679 | 0,531 | **0,733** |
+| 345 (todas) | **0,918** | 0,903 | 0,531 | 0,793 |
+
+**O Jev depende de a vítima contar a história** (ROC-AUC contra as legítimas, golpes da avaliação
+e do pool de treino do experimento 4):
+
+| Golpes | n | Prob. média do Jev | ROC-AUC | Ação "bloquear" |
+|---|---|---|---|---|
+| Com a história no chat | 53 | 0,97 | **1,000** | 100% |
+| Sem a história | 122 | 0,35 | 0,886 | 43% |
 
 **Conclusões:**
 
-- **Nos golpes, o Jev sem treino ganha de qualquer XGBoost.** Ele identificou o padrão certo
-  em 78 de 78 golpes, não aprovou nenhum e mandou bloquear 72.
-- **Golpes inéditos são o ponto forte do Jev.** O XGBoost com TF-IDF decora as palavras dos
-  roteiros que viu e piora nos novos: PR-AUC 0,70 com todos os rótulos, abaixo até do XGBoost
-  sem texto. O Jev entende a situação, e não as palavras, e fica em 0,92.
+- **Quando a vítima conta a história, o Jev acerta tudo.** Ele mandou bloquear todos esses golpes,
+  inclusive os de roteiro inédito.
+- **Quando não há história, sobra o padrão do Pix** (valor alto, transferência para terceiro), e
+  aí o XGBoost treinado aprende isso melhor que o Jev.
+- **Com poucos rótulos (cerca de 10), o híbrido é o melhor** no geral, nos golpes e nos golpes
+  inéditos. Com 25 ou mais fraudes rotuladas, o XGBoost sozinho já empata ou passa no geral. Com
+  todos os rótulos, o XGBoost ganha em tudo e a média com o Jev atrapalha.
 - **As mensagens que imitam golpe não enganaram o Jev.** As 53 legítimas com "ligação do banco",
-  "filho", "sorteio" etc. tiveram probabilidade média de 0,17, igual à das legítimas sem
-  mensagem (0,16), e só 2 foram bloqueadas.
-- **Com poucos rótulos (até ~50 fraudes), o híbrido é o melhor no geral.** A partir de ~100
-  fraudes rotuladas, o XGBoost sozinho passa à frente no PR-AUC geral, mas o híbrido continua
-  melhor nos golpes.
-- **No geral, o Jev acertou o padrão em 89% das fraudes.** Ele continua fraco em teste de cartão
-  sutil e em parte dos cartões clonados.
-- **Custo de atrito:** o Jev mandou 143 das 400 legítimas para 2FA e bloqueou 15, quase sempre
-  por valor muito acima da média ou aparelho novo. Num sistema real, o limiar de 2FA precisaria
-  de ajuste.
-- **Velocidade:** mediana de 201 ms, p95 de 261 ms, cerca de 1.000 tokens por transação.
+  "filho", "sorteio" etc. tiveram probabilidade média de 0,18, quase igual à das legítimas sem
+  mensagem (0,16), e só 1 foi bloqueada.
+- **No geral, o Jev acertou o padrão em 87% das fraudes.**
+- **Custo de atrito:** o Jev mandou 143 das 400 legítimas para 2FA e bloqueou 16. Num sistema
+  real, o limiar de 2FA precisaria de ajuste.
+- **Velocidade:** mediana de 201 ms, p95 de 301 ms, cerca de 1.000 tokens por transação.
 
 **Ressalvas:** os dados e as mensagens são sintéticos, feitos a partir de modelos de frase. As
 instruções enviadas ao Jev descrevem o que é um golpe de engenharia social, ou seja, levam
@@ -283,24 +295,26 @@ como nos dados reais, a média só atrapalha. Aqui foram testadas duas alternati
   e passa a usar o modelo empilhado.
 
 Para a comparação ser justa, o XGBoost com e sem as colunas do Jev treina **nas mesmas
-transações e com os mesmos rótulos**. É um "pool" de treino anotado pelo Jev: 3.352 transações
+transações e com os mesmos rótulos**. É um "pool" de treino anotado pelo Jev: 3.345 transações
 no cenário com texto e 5.000 no IEEE-CIS. A avaliação usa as mesmas amostras dos experimentos 2
-e 3, com as métricas reponderadas para a proporção real de fraude.
+e 3, com as métricas **reponderadas para a proporção real de fraude**. O cenário com texto usa
+os dados corrigidos (mensagens completas, 30% das vítimas contando a história).
 
-**Com texto (dados do experimento 2), PR-AUC na proporção real:**
+**Com texto, PR-AUC na proporção real:**
 
-| Fraudes rotuladas | XGB tabular+texto | Jev | Média | **XGB tabular + Jev (empilhado)** |
+| Fraudes rotuladas | XGB tabular+texto | Jev | Média | Empilhado (tabular + Jev) | Empilhado (tabular+texto + Jev) |
+|---|---|---|---|---|---|
+| 25 | 0,556 | 0,402 | 0,574 | **0,653** | 0,646 |
+| 100 | 0,785 | 0,402 | 0,657 | 0,804 | **0,812** |
+| 345 (todas) | **0,884** | 0,402 | 0,697 | 0,857 | 0,869 |
+
+Golpes e golpes de roteiro inédito (PR-AUC na proporção real):
+
+| Fraudes rotuladas | XGB tabular+texto: golpes | **Empilhado: golpes** | XGB tabular+texto: inéditos | **Empilhado: inéditos** |
 |---|---|---|---|---|
-| 25 | 0,674 | 0,640 | 0,759 | **0,794** |
-| 100 | 0,850 | 0,640 | 0,827 | **0,904** |
-| 352 (todas) | 0,913 | 0,640 | 0,845 | **0,967** |
-
-Golpes de roteiro inédito (PR-AUC):
-
-| Fraudes rotuladas | XGB tabular+texto | **XGB tabular + Jev (empilhado)** |
-|---|---|---|
-| 25 | 0,172 | **0,839** |
-| 352 (todas) | 0,236 | **0,917** |
+| 25 | 0,219 | **0,426** | 0,127 | **0,335** |
+| 100 | 0,552 | **0,669** | 0,377 | **0,568** |
+| 345 (todas) | 0,727 | **0,737** | 0,621 | **0,680** |
 
 **Fraudes reais (IEEE-CIS), PR-AUC na proporção real:**
 
@@ -311,56 +325,57 @@ Golpes de roteiro inédito (PR-AUC):
 
 **Cascata no cenário com texto (PR-AUC conforme a fração do tráfego enviada ao Jev):**
 
-| Fraudes rotuladas | 0% (só XGB) | 2% | 5% | **10%** | 25% | 100% |
+| Fraudes rotuladas | 0% (só XGB) | 2% | 5% | 10% | 25% | 100% |
 |---|---|---|---|---|---|---|
-| 25 | 0,674 | 0,686 | 0,731 | **0,784** | 0,802 | 0,804 |
-| 352 (todas) | 0,913 | 0,913 | 0,939 | **0,957** | 0,960 | 0,960 |
+| 25 | 0,556 | 0,580 | 0,599 | 0,621 | 0,643 | **0,646** |
+| 100 | 0,785 | 0,798 | **0,826** | 0,816 | 0,812 | 0,812 |
+| 345 (todas) | **0,884** | **0,884** | 0,871 | 0,871 | 0,869 | 0,869 |
 
 **Conclusões:**
 
-- **O empilhamento é o híbrido certo quando há texto.** Ele superou todos os outros modelos em
-  todos os orçamentos de rótulos, e a média ficou sempre abaixo dele. Com todos os rótulos, o
-  PR-AUC subiu de 0,913 para 0,967.
-- **A divisão de trabalho funciona.** O melhor modelo foi o XGBoost só com as colunas numéricas
-  mais as colunas do Jev: o TF-IDF deixou de ser necessário, porque o Jev lê o texto melhor.
-- **Golpes inéditos:** o XGBoost com TF-IDF decora palavras e fica em 0,24. Com as colunas do
-  Jev, chega a 0,92.
-- **Cascata: mandar só os 10% mais suspeitos ao Jev já captura quase todo o ganho.** Com todos os
-  rótulos, o PR-AUC fica em 0,957 contra 0,960, com 90% menos chamadas à API.
+- **O empilhamento é sempre melhor que a média.** A média ficou abaixo do XGBoost sozinho em
+  quase todos os casos.
+- **Com poucos rótulos (até ~100 fraudes), o empilhamento é o melhor no geral:** 0,653 contra
+  0,556 com 25 fraudes, e 0,812 contra 0,785 com 100.
+- **Com muitos rótulos, o XGBoost sozinho volta a ganhar no geral** (0,884 contra 0,869). O
+  empilhamento continua melhor **nos golpes**, principalmente nos de roteiro inédito (0,680 contra
+  0,621).
+- **A cascata ajuda quando há poucos rótulos.** Com 100 fraudes, mandar 5% do tráfego ao Jev dá
+  0,826, o melhor resultado dessa linha. Com todos os rótulos, a cascata não acrescenta nada.
 - **Nos dados reais sem texto, o empilhamento quase não atrapalha, mas também não ajuda.** Ficou
   entre 0,01 e 0,03 abaixo do XGBoost sozinho, enquanto a média derrubou o PR-AUC pela metade.
-  Ou seja, o XGBoost aprendeu a quase ignorar o Jev. Ainda assim, sem um sinal que o Jev entenda,
-  chamá-lo é só custo.
-- **Recomendação prática:** use o XGBoost como base. Se houver texto (mensagens, descrições,
-  conversas), envie ao Jev só a fração mais suspeita do tráfego, cerca de 10%, e use as respostas
-  dele como colunas do modelo. Sem texto, não vale a pena chamar o Jev.
+- **Recomendação prática:** use o XGBoost como base. O Jev vale a pena em três situações: quando
+  há **poucas fraudes rotuladas** (início de operação, fraude nova), quando o foco são **golpes de
+  engenharia social com texto** e quando há **roteiros novos** que o modelo nunca viu. Nesses casos,
+  use as respostas do Jev como colunas do XGBoost, de preferência só na fração mais suspeita do
+  tráfego. Sem texto, ou com muitos rótulos, não vale a pena chamar o Jev.
 
 **Ressalvas:** o cenário com texto continua sintético. O pool de treino tem menos legítimas que
-nos experimentos 2 e 3, então os números absolutos não são comparáveis com as tabelas anteriores.
-Compare os modelos dentro de cada tabela. Com 1.000 fraudes no IEEE-CIS houve só uma repetição.
+no experimento 2, e as métricas aqui são reponderadas, então os números absolutos não são
+comparáveis com as tabelas anteriores. Compare os modelos dentro de cada tabela. Com 1.000
+fraudes no IEEE-CIS e com todas as fraudes no cenário com texto houve só uma repetição.
 
 ## O que os experimentos mostram juntos
 
-| | Dados sintéticos com regras de manual | Texto e golpes inéditos | Fraude real de e-commerce |
+| | Dados sintéticos com regras de manual | Texto e golpes (corrigido) | Fraude real de e-commerce |
 |---|---|---|---|
-| Jev sem treino | bom (ROC-AUC 0,88) | **melhor que o XGBoost** nos golpes | quase aleatório (0,58) |
-| XGBoost + Jev empilhado | — | **melhor de todos** (0,967) | um pouco abaixo do XGBoost (o Jev é quase ignorado) |
+| Jev sem treino | bom (ROC-AUC 0,88) | perfeito quando a vítima conta a história; fraco sem ela | quase aleatório (0,58) |
+| XGBoost + Jev empilhado | — | melhor com poucos rótulos e nos golpes inéditos | um pouco abaixo do XGBoost (o Jev é quase ignorado) |
 
 O Jev funciona quando o sinal está em algo que ele **entende**: texto, intenção, contexto e regras
 que um especialista explicaria. Ele não substitui um modelo treinado quando o sinal está em
 estatísticas específicas do negócio, como colunas anônimas, códigos internos e padrões que só
-aparecem nos rótulos. Na prática, o que funciona é dividir o trabalho: o XGBoost cuida das
-colunas numéricas e o Jev lê texto, como mensagens, descrições e conversas. As respostas do Jev
-entram como colunas do XGBoost (empilhamento), não numa média, e só para a fração mais suspeita
-do tráfego (cascata).
+aparecem nos rótulos, nem quando já há muitos rótulos. Na prática, o melhor uso é como
+**complemento**: as respostas do Jev entram como colunas do XGBoost (empilhamento), não numa
+média, quando há texto, poucos rótulos ou golpes novos.
 
 ## Próximos passos
 
 - [x] Texto livre, poucos rótulos e golpes inéditos (experimento 2)
 - [x] Fraudes reais do IEEE-CIS (experimento 3)
 - [x] Híbridos: média x empilhamento x cascata (experimento 4)
-- [ ] Testar o empilhamento com texto real (mensagens escritas por pessoas)
-- [ ] Usar mensagens reais (anonimizadas) ou escritas por pessoas, não por modelos de frase
+- [ ] Testar o empilhamento com texto real (mensagens escritas por pessoas, anonimizadas)
+- [ ] Usar fontes de texto mais realistas: descrição do Pix, conversas com o atendimento
 - [ ] Mandar a nota do XGBoost dentro do `state` do Jev, em vez de só fazer a média
 - [ ] Escolher o limiar pelo custo (perder uma fraude custa mais que um alarme falso)
 - [ ] Explicar as decisões com SHAP

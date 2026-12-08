@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 from experimento_texto import GOLPE, resumir, sortear_treino
-from gerar_dados_texto import GOLPE_HISTORIAS, gerar_com_texto
+from gerar_dados_texto import GOLPE_HISTORIAS, LEGITIMAS, gerar_com_texto
 from jev_fraude import OCULTAS, PERGUNTAS_TEXTO, montar_estado
 
 
@@ -21,9 +21,21 @@ def test_golpes_tem_roteiro_e_mensagem(dados):
     assert len(golpes) == 80 and (golpes.fraude == 1).all()
     assert golpes.historia_golpe.between(0, len(GOLPE_HISTORIAS) - 1).all()
     assert (dados.loc[dados.padrao_fraude != GOLPE, "historia_golpe"] == -1).all()
-    assert (golpes.mensagem_cliente != "").mean() > 0.7
+    conta_golpe = golpes.apply(lambda g: g.mensagem_cliente.lower().startswith(
+        GOLPE_HISTORIAS[g.historia_golpe].lower()), axis=1)
+    assert 0.15 < conta_golpe.mean() < 0.45  # ~30% das vítimas contam a história
     # golpe parece normal fora do texto: aparelho conhecido e sem senha errada
     assert not golpes.dispositivo_novo.any() and (golpes.senha_errada_24h == 0).all()
+
+
+def test_mensagens_de_golpe_nao_sao_cortadas():
+    # Regressão: um array de texto do numpy tem tamanho fixo e cortava as mensagens longas.
+    df = gerar_com_texto(n=3000, taxa_fraude=0.01, taxa_golpe=0.05, seed=11, golpes_com_mensagem=1.0)
+    golpes = df[df.padrao_fraude == GOLPE]
+    for _, g in golpes.iterrows():
+        assert g.mensagem_cliente.lower().startswith(GOLPE_HISTORIAS[g.historia_golpe].lower() + ".")
+    assert golpes.mensagem_cliente.str.len().max() > max(map(len, LEGITIMAS))
+    assert golpes.mensagem_cliente.nunique() > 100
 
 
 def test_ids_nao_colidem_com_experimento_1(dados):
